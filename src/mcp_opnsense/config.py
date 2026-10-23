@@ -39,10 +39,12 @@ class Config:
     ssh_key_path: Optional[str]
     ssh_key_passphrase: Optional[str]
     ssh_password: Optional[str]
-    ssh_timeout: float
+    ssh_use_sudo: bool = False
+    ssh_sudo_password: Optional[str] = None
+    ssh_timeout: float = 20.0
 
     # Safety
-    readonly: bool
+    readonly: bool = False
 
     @classmethod
     def from_env(cls) -> Config:
@@ -78,6 +80,10 @@ class Config:
         if key_path:
             key_path = os.path.expanduser(key_path.strip())
 
+        ssh_user = os.getenv("OPNSENSE_SSH_USER", "").strip() or "root"
+        use_sudo = _bool_from_env("OPNSENSE_SSH_USE_SUDO", default=(ssh_user.lower() != "root"))
+        sudo_password = os.getenv("OPNSENSE_SSH_SUDO_PASSWORD") or os.getenv("OPNSENSE_SSH_PASSWORD")
+
         return cls(
             url=raw_url,
             api_key=os.getenv("OPNSENSE_API_KEY", "").strip(),
@@ -87,10 +93,12 @@ class Config:
             ssh_enabled=_bool_from_env("OPNSENSE_SSH_ENABLED", default=True),
             ssh_host=ssh_host,
             ssh_port=ssh_port,
-            ssh_user=os.getenv("OPNSENSE_SSH_USER", "root").strip(),
+            ssh_user=ssh_user,
             ssh_key_path=key_path,
             ssh_key_passphrase=os.getenv("OPNSENSE_SSH_KEY_PASSPHRASE"),
             ssh_password=os.getenv("OPNSENSE_SSH_PASSWORD"),
+            ssh_use_sudo=use_sudo,
+            ssh_sudo_password=sudo_password,
             ssh_timeout=ssh_timeout,
             readonly=_bool_from_env("OPNSENSE_READONLY", default=False),
         )

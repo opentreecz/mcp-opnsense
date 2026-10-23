@@ -60,6 +60,40 @@ def test_ssh_execute_command(test_config, monkeypatch):
     assert "FreeBSD" in result["stdout"]
 
 
+def test_ssh_execute_command_with_sudo(test_config, monkeypatch):
+    test_config.ssh_user = "admin"
+    test_config.ssh_use_sudo = True
+    test_config.ssh_sudo_password = "secret_sudo_password"
+
+    client = OPNsenseSSHClient(test_config)
+
+    mock_channel = MagicMock()
+    mock_channel.recv_exit_status.return_value = 0
+
+    mock_stdout = MagicMock()
+    mock_stdout.read.return_value = b"root\n"
+    mock_stdout.channel = mock_channel
+
+    mock_stderr = MagicMock()
+    mock_stderr.read.return_value = b""
+
+    mock_stdin = MagicMock()
+    mock_ssh = MagicMock()
+    mock_ssh.exec_command.return_value = (mock_stdin, mock_stdout, mock_stderr)
+
+    monkeypatch.setattr(client, "_ensure_connected", MagicMock(return_value=mock_ssh))
+
+    result = client.execute_command("whoami")
+    assert result["success"] is True
+    assert result["stdout"] == "root\n"
+
+    # Verify that sudo su - root was invoked and password was written to stdin
+    args, _ = mock_ssh.exec_command.call_args
+    assert "sudo -S -p '' su - root -c" in args[0]
+    assert "whoami" in args[0]
+    mock_stdin.write.assert_called_with("secret_sudo_password\n")
+
+
 def test_configctl_formatting(test_config, monkeypatch):
     client = OPNsenseSSHClient(test_config)
     mock_exec = MagicMock(return_value={"stdout": "OK", "stderr": "", "exit_code": 0, "success": True})

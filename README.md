@@ -242,11 +242,13 @@ The SSE endpoint will be available at `http://localhost:8000/sse`.
 | `OPNSENSE_TIMEOUT` | HTTP REST API timeout in seconds | `30` |
 | `OPNSENSE_SSH_ENABLED` | Enable direct SSH tools and fallbacks | `true` |
 | `OPNSENSE_SSH_HOST` | SSH hostname/IP (defaults to hostname in `OPNSENSE_URL` if omitted) | Auto |
-| `OPNSENSE_SSH_PORT` | SSH port | `22` |
-| `OPNSENSE_SSH_USER` | SSH username (typically `root` for `configctl` and `pfctl`) | `root` |
+| `OPNSENSE_SSH_PORT` | SSH port (e.g. 22 or 2222) | `22` |
+| `OPNSENSE_SSH_USER` | SSH username (OPNsense restricts direct root login by default; use an administrative user) | `admin` |
 | `OPNSENSE_SSH_KEY_PATH` | Path to private SSH key (e.g. `~/.ssh/id_ed25519`) | `None` |
 | `OPNSENSE_SSH_KEY_PASSPHRASE` | Passphrase for encrypted private key | `None` |
-| `OPNSENSE_SSH_PASSWORD` | Password (used if SSH key is not provided) | `None` |
+| `OPNSENSE_SSH_PASSWORD` | Password (for SSH login or sudo escalation) | `None` |
+| `OPNSENSE_SSH_USE_SUDO` | Enable privilege escalation via `sudo su -` (auto-enabled when user != root) | `true` (if non-root) |
+| `OPNSENSE_SSH_SUDO_PASSWORD` | Dedicated sudo password (defaults to `OPNSENSE_SSH_PASSWORD`) | `None` |
 | `OPNSENSE_SSH_TIMEOUT` | SSH execution timeout in seconds | `20` |
 | `OPNSENSE_READONLY` | Restrict destructive/modifying operations | `false` |
 

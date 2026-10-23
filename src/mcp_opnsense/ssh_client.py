@@ -89,13 +89,35 @@ class OPNsenseSSHClient:
     def execute_command(self, command: str, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Execute a shell command on the OPNsense system.
 
-        Returns a dictionary with 'stdout', 'stderr', and 'exit_code'.
+        When ssh_use_sudo is enabled (or non-root user), escalates privileges via `sudo su -`
+        using ssh_sudo_password or ssh_password.
+        Returns a dictionary with 'command', 'stdout', 'stderr', and 'exit_code'.
         """
         client = self._ensure_connected()
         cmd_timeout = timeout or self.config.ssh_timeout
 
+        use_sudo = self.config.ssh_use_sudo and (self.config.ssh_user.lower() != "root")
+        sudo_password = self.config.ssh_sudo_password or self.config.ssh_password
+
+        # Prepare execution string
+        if use_sudo:
+            # On FreeBSD, su requires the target username explicitly: su - root -c '<cmd>'
+            # sudo -S reads password from stdin so it never appears in ps or shell logs
+            escaped_inner = command.replace("'", "'\\''")
+            actual_cmd = f"sudo -S -p '' su - root -c '{escaped_inner}'"
+        else:
+            actual_cmd = command
+
         try:
-            stdin, stdout, stderr = client.exec_command(command, timeout=cmd_timeout)
+            stdin, stdout, stderr = client.exec_command(actual_cmd, timeout=cmd_timeout)
+
+            if use_sudo and sudo_password:
+                try:
+                    stdin.write(f"{sudo_password}\n")
+                    stdin.flush()
+                except Exception:
+                    pass
+
             out = stdout.read().decode("utf-8", errors="replace")
             err = stderr.read().decode("utf-8", errors="replace")
             exit_code = stdout.channel.recv_exit_status()
@@ -120,29 +142,76 @@ class OPNsenseSSHClient:
         return self.execute_command(cmd)
 
     def read_file(self, remote_path: str, max_bytes: int = 1_000_000) -> str:
-        """Read text content of a remote file via SFTP."""
+        """Read text content of a remote file via SFTP or sudo fallback."""
         client = self._ensure_connected()
-        try:
-            sftp = client.open_sftp()
+        use_sudo = self.config.ssh_use_sudo and (self.config.ssh_user.lower() != "root")
+
+        # If not using sudo, attempt standard SFTP first
+        if not use_sudo:
             try:
-                with sftp.file(remote_path, "r") as f:
-                    data = f.read(max_bytes)
-                    return data.decode("utf-8", errors="replace")
-            finally:
-                sftp.close()
-        except Exception as e:
-            raise OPNsenseSSHError(f"Failed to read remote file {remote_path}: {e}") from e
+                sftp = client.open_sftp()
+                try:
+                    with sftp.file(remote_path, "r") as f:
+                        data = f.read(max_bytes)
+                        return data.decode("utf-8", errors="replace")
+                finally:
+                    sftp.close()
+            except Exception as e:
+                logger.debug("Direct SFTP read failed, falling back to command execution: %s", e)
+
+        # Privilege escalation read via execute_command
+        cmd = f"head -c {max_bytes} {remote_path}"
+        res = self.execute_command(cmd)
+        if not res["success"]:
+            raise OPNsenseSSHError(f"Failed to read remote file {remote_path}: {res['stderr']}")
+        return res["stdout"]
 
     def write_file(self, remote_path: str, content: str) -> None:
-        """Write content to a remote file via SFTP (protected by readonly check)."""
+        """Write content to a remote file via SFTP (protected by readonly check) or sudo fallback."""
         self.check_writable(f"SFTP write to {remote_path}")
         client = self._ensure_connected()
-        try:
-            sftp = client.open_sftp()
+        use_sudo = self.config.ssh_use_sudo and (self.config.ssh_user.lower() != "root")
+
+        if not use_sudo:
             try:
-                with sftp.file(remote_path, "w") as f:
-                    f.write(content.encode("utf-8"))
-            finally:
-                sftp.close()
+                sftp = client.open_sftp()
+                try:
+                    with sftp.file(remote_path, "w") as f:
+                        f.write(content.encode("utf-8"))
+                        return
+                finally:
+                    sftp.close()
+            except Exception as e:
+                logger.debug("Direct SFTP write failed, falling back to sudo command: %s", e)
+
+        # Write via root privileged tee
+        escaped_path = remote_path.replace("'", "'\\''")
+        cmd = f"tee '{escaped_path}' > /dev/null"
+        # We run the command through execute_command
+        # We can pass content via a temporary script or here directly
+        client = self._ensure_connected()
+        cmd_timeout = self.config.ssh_timeout
+        sudo_password = self.config.ssh_sudo_password or self.config.ssh_password
+
+        if use_sudo:
+            actual_cmd = f"sudo -S -p '' su - root -c '{cmd}'"
+        else:
+            actual_cmd = cmd
+
+        try:
+            stdin, stdout, stderr = client.exec_command(actual_cmd, timeout=cmd_timeout)
+            if use_sudo and sudo_password:
+                try:
+                    stdin.write(f"{sudo_password}\n")
+                    stdin.flush()
+                except Exception:
+                    pass
+            stdin.write(content)
+            stdin.flush()
+            stdin.channel.shutdown_write()
+            exit_code = stdout.channel.recv_exit_status()
+            if exit_code != 0:
+                err = stderr.read().decode("utf-8", errors="replace")
+                raise OPNsenseSSHError(f"Failed to write to remote file {remote_path}: {err}")
         except Exception as e:
             raise OPNsenseSSHError(f"Failed to write to remote file {remote_path}: {e}") from e
