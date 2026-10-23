@@ -57,13 +57,87 @@ It uses a **hybrid architecture**:
 
 ---
 
-## Safety & Read-Only Mode
+## Permissions & Write Access
 
-To ensure safety during inspection or troubleshooting, you can enable read-only mode by setting:
+Write operations (creating/modifying/deleting firewall rules, adding aliases, restarting services, rebooting) are **enabled by default** (`OPNSENSE_READONLY=false`).
+
+### Enabling / Disabling Write Access
+To restrict the MCP server to read-only inspection (recommended during troubleshooting or auditing):
 ```bash
+# In your .env file or client environment variables:
 OPNSENSE_READONLY=true
 ```
-When enabled, all mutating actions (adding/deleting rules, service stops/restarts, router reboot, modifying configuration) are blocked immediately with an informative message.
+When `OPNSENSE_READONLY=true`:
+- All modifying tools (`opnsense_add_firewall_rule`, `opnsense_delete_firewall_rule`, `opnsense_manage_service`, `opnsense_reboot_system`, arbitrary shell writes) are immediately blocked with a clear permission error.
+- Non-modifying diagnostic tools (reading firewall rules, status, ARP table, logs, ping, traceroute) remain fully accessible.
+
+To explicitly enable write operations, set:
+```bash
+OPNSENSE_READONLY=false
+```
+
+> [!NOTE]
+> High-impact operations such as `opnsense_reboot_system` additionally enforce safety confirmation (`confirm=True`) to prevent accidental triggering by the model.
+
+---
+
+## Configuring Custom Ports (e.g. Port 444)
+
+OPNsense installations frequently run on non-standard ports (such as HTTPS `444` to avoid collision with reverse proxies or port 443 services).
+
+### 1. Connecting MCP Server to OPNsense Web GUI on Port 444
+If your router GUI is accessible at port 444 (e.g., `https://192.168.1.1:444`):
+- **In `.env`:**
+  ```bash
+  OPNSENSE_URL=https://192.168.1.1:444
+  ```
+- **In MCP Client Config (`claude_desktop_config.json`, `opencode.json`):**
+  ```json
+  "env": {
+    "OPNSENSE_URL": "https://192.168.1.1:444",
+    "OPNSENSE_API_KEY": "your_api_key",
+    "OPNSENSE_API_SECRET": "your_api_secret",
+    "OPNSENSE_VERIFY_SSL": "false"
+  }
+  ```
+
+### 2. Connecting via SSH on Port 444
+If your OPNsense SSH daemon listens on port 444 instead of the standard port 22:
+- **In `.env`:**
+  ```bash
+  OPNSENSE_SSH_PORT=444
+  ```
+
+### 3. Changing the OPNsense Web GUI Listen Port to 444
+To switch OPNsense's own Web GUI from 443 to 444:
+- **Via Web GUI:** Navigate to **System > Settings > Administration** &rarr; change **TCP Port** to `444` &rarr; click **Save**.
+- **Via MCP SSH Tools:**
+  1. Inspect current settings:
+     ```python
+     opnsense_get_config_xml(section="webgui")
+     ```
+  2. Reload the web server daemon after editing `/conf/config.xml`:
+     ```python
+     opnsense_configctl(subsystem="webgui", action="restart")
+     ```
+
+### 4. Creating a Firewall Rule to Allow Port 444
+You can create a firewall rule directly through MCP using `opnsense_add_firewall_rule`:
+```json
+{
+  "action": "pass",
+  "interface": "lan",
+  "direction": "in",
+  "ipprotocol": "inet",
+  "protocol": "tcp",
+  "dst_port": "444",
+  "description": "Allow OPNsense Web GUI on port 444"
+}
+```
+Then commit the rule to the packet filter:
+```python
+opnsense_apply_firewall_rules()
+```
 
 ---
 
