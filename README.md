@@ -1,59 +1,112 @@
 # MCP Server for OPNsense
 
-A Model Context Protocol (MCP) server that empowers LLM agents (Claude Desktop, Claude Code, OpenCode, Antigravity, Codex, Cursor) to manage, monitor, inspect, and configure **OPNsense** routers and firewalls.
-
-It uses a **hybrid architecture**:
-1. **HTTPS REST API**: Official OPNsense MVC API for structured CRUD actions (firewall filter rules, aliases, interface details, service states, firmware).
-2. **SSH & SFTP**: Direct FreeBSD shell access for diagnostic commands (`pfctl`, `top`, `sockstat`, `netstat`, `clog`), daemon IPC (`configctl`), and configuration inspection (`/conf/config.xml`).
-3. **Universal Raw API Caller**: Ability to interact with any installed OPNsense plugin (WireGuard, OpenVPN, Kea DHCP, HAProxy, CrowdSec, Zenarmor, Nginx, FRR, Suricata).
+A production-ready [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that empowers AI agents (**Claude Desktop**, **Claude Code**, **OpenCode**, **Antigravity**, **Codex**, and **Cursor**) to inspect, configure, monitor, and troubleshoot **OPNsense** routers and firewalls.
 
 ---
 
-## Features & Available Tools
+## Architecture Overview
 
-### 🛡️ Firewall & Aliases
-- `opnsense_list_firewall_rules`: Search and list configured firewall filter rules.
-- `opnsense_get_firewall_rule`: Get complete details of a rule by UUID.
-- `opnsense_add_firewall_rule`: Create a new filter rule (action, interface, protocol, source, destination, ports).
-- `opnsense_update_firewall_rule`: Modify an existing rule.
-- `opnsense_toggle_firewall_rule`: Enable or disable a rule without deleting it.
-- `opnsense_delete_firewall_rule`: Remove a filter rule.
-- `opnsense_apply_firewall_rules`: Reload and activate pending rule changes in the pf packet filter.
-- `opnsense_list_aliases` / `opnsense_get_alias` / `opnsense_add_alias` / `opnsense_update_alias` / `opnsense_delete_alias` / `opnsense_apply_aliases`: Manage firewall alias groups (hosts, networks, ports, GeoIP).
+`mcp_opnsense` operates via a **hybrid control plane** combining the high-level structured HTTPS REST API with direct low-level SSH access:
 
-### 🖥️ System & Hardware
-- `opnsense_get_system_status`: Check system health, CPU/RAM utilization, disk space, and load averages.
-- `opnsense_get_system_info`: Inspect hostname, OPNsense version, kernel release, and hardware details.
-- `opnsense_get_system_activity`: View real-time top processes and resource consumption.
-- `opnsense_get_firmware_status`: Check for system and package updates.
-- `opnsense_reboot_system`: Safely restart the firewall (requires explicit confirmation and write permissions).
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    AI Agents / MCP Clients                                  │
+│   (Claude Desktop • Claude Code • OpenCode • Antigravity • Codex • Cursor) │
+└──────────────────────────────────────┬──────────────────────────────────────┘
+                                       │ MCP Protocol (stdio / sse)
+                                       ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              mcp_opnsense                                   │
+│                                                                             │
+│  ┌───────────────────────┐  ┌───────────────────────┐  ┌─────────────────┐  │
+│  │   HTTPS REST Client   │  │   SSH & SFTP Client   │  │  Safety & Auth  │  │
+│  │   (API Key + Secret)  │  │   (Keys / Password)   │  │ (Read-Only Mode)│  │
+│  └───────────┬───────────┘  └───────────┬───────────┘  └─────────────────┘  │
+└──────────────┼──────────────────────────┼───────────────────────────────────┘
+               │ HTTPS (REST API)         │ SSH / SFTP (FreeBSD)
+               ▼                          ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                             OPNsense Router                                 │
+│  • Core MVC REST API (/api/core/*, /api/firewall/*, /api/interfaces/*)     │
+│  • Daemon IPC (configctl filter reload, configctl webgui restart, etc.)     │
+│  • FreeBSD kernel packet filter (pfctl, ifconfig, netstat, sockstat)        │
+│  • Router configuration store (/conf/config.xml)                            │
+│  • Installed Plugins (WireGuard, OpenVPN, Kea, CrowdSec, Zenarmor, HAProxy) │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
 
-### 🌐 Interfaces & Routing
-- `opnsense_get_interfaces`: Overview of all interfaces (WAN, LAN, OPT, VLAN, WireGuard) with IP addresses and link status.
-- `opnsense_get_arp_table`: Active ARP table mapping IP addresses to MAC addresses and vendors.
-- `opnsense_get_dhcp_leases`: List dynamic IPv4 DHCP leases (supports ISC DHCP and Kea DHCP).
-- `opnsense_get_routes`: View IPv4 and IPv6 system routing tables and gateways.
+1. **HTTPS REST API**: Official OPNsense MVC API endpoints for structured CRUD operations on rules, aliases, interfaces, and core services.
+2. **SSH & SFTP Engine**: Direct FreeBSD shell access for diagnostic commands (`pfctl`, `top`, `sockstat`, `netstat`, `clog`), daemon IPC (`configctl`), and configuration backup inspection (`/conf/config.xml`).
+3. **Universal Raw API Tool**: Allows the AI model to query any installed plugin endpoint, ensuring 100% feature coverage without modifying server code.
 
-### ⚙️ Services & DNS
-- `opnsense_list_services`: List all registered system daemons and their running status.
-- `opnsense_manage_service`: Start, stop, or restart a specific service (e.g. `unbound`, `wireguard`, `suricata`, `dhcpd`).
-- `opnsense_get_unbound_status`: View Unbound DNS resolver health and query stats.
-- `opnsense_list_dns_overrides`: List custom DNS host overrides configured in Unbound.
+---
 
-### 🔍 Network Diagnostics
-- `opnsense_ping`: Send ICMP ping packets from the router to an internal or external host.
-- `opnsense_traceroute`: Trace the route and hops to a destination.
-- `opnsense_dns_lookup`: Resolve hostnames and reverse IP lookups directly from the router.
-- `opnsense_check_port`: Test TCP socket reachability to a remote host and port (like netcat).
+## Complete Tools Reference
 
-### 💻 Direct SSH & IPC (`configctl`)
-- `opnsense_ssh_command`: Run commands directly on FreeBSD (`pfctl -sr`, `netstat`, `sockstat`, `pkg info`, `dmesg`).
-- `opnsense_configctl`: Execute OPNsense daemon actions (`configctl filter reload`, `configctl interface dump arp`, etc.).
-- `opnsense_get_config_xml`: Inspect `/conf/config.xml` or specific XML sections (`interfaces`, `filter`, `system`).
-- `opnsense_get_system_log`: Read recent log entries (`system`, `filter`, `dhcpd`, `unbound`, `suricata`).
+The server exposes 35 specialized tools organized into 7 domains:
 
-### 🔌 Universal Raw API
-- `opnsense_raw_api_call`: Call **any** arbitrary OPNsense REST endpoint (GET or POST) to interact with any installed plugin or third-party package.
+### 1. Firewall & Packet Filter Rules
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_list_firewall_rules` | `search_phrase`, `current_page`, `row_count` | Search and list configured firewall filter rules. Falls back to `pfctl -sr` via SSH if API is unavailable. |
+| `opnsense_get_firewall_rule` | `uuid` | Retrieve the full configuration object of a firewall rule. |
+| `opnsense_add_firewall_rule` | `rule_data` (dict) | Create a new firewall filter rule (action, interface, protocol, source, destination, ports, description). |
+| `opnsense_update_firewall_rule` | `uuid`, `rule_data` (dict) | Modify an existing firewall rule by its UUID. |
+| `opnsense_toggle_firewall_rule` | `uuid`, `enabled` (optional bool) | Enable or disable a rule without deleting it. |
+| `opnsense_delete_firewall_rule` | `uuid` | Delete a firewall filter rule by UUID. |
+| `opnsense_apply_firewall_rules` | *none* | Commit and reload pending rule changes into the active kernel packet filter (`pf`). |
+
+### 2. Firewall Aliases (IP Groups, Ports, GeoIP)
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_list_aliases` | `search_phrase` | List and search firewall aliases (hosts, networks, ports, URLs, GeoIP). |
+| `opnsense_get_alias` | `uuid` | Retrieve configuration and IP list of a specific alias. |
+| `opnsense_add_alias` | `alias_data` (dict) | Create a new alias with name, type, content, and description. |
+| `opnsense_update_alias` | `uuid`, `alias_data` (dict) | Update an existing alias. |
+| `opnsense_delete_alias` | `uuid` | Remove an alias. |
+| `opnsense_apply_aliases` | *none* | Reconfigure and refresh alias tables in the firewall engine. |
+
+### 3. System & Lifecycle
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_get_system_status` | *none* | Overall health, CPU/RAM usage, swap, disk partitions, and load average. |
+| `opnsense_get_system_info` | *none* | Hardware platform, OPNsense release version, FreeBSD kernel version, and hostname. |
+| `opnsense_get_system_activity` | *none* | Real-time process list (top processes, thread states, CPU time). |
+| `opnsense_get_firmware_status` | *none* | Check for pending system and package updates. |
+| `opnsense_reboot_system` | `confirm` (bool) | Reboot the router. Requires explicit `confirm=True` and write permissions. |
+
+### 4. Interfaces & Routing
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_get_interfaces` | *none* | Interface summary (WAN, LAN, OPT, VLANs, WireGuard), IP addresses, MTU, link state. |
+| `opnsense_get_arp_table` | *none* | Active ARP table mapping IP addresses to MAC addresses and network interfaces. |
+| `opnsense_get_dhcp_leases` | `search_phrase` | Active dynamic DHCP leases and hostnames (supports both ISC DHCP and Kea DHCP). |
+| `opnsense_get_routes` | *none* | System routing table (IPv4 and IPv6 routes, default gateways, interface bindings). |
+
+### 5. Services & DNS Management
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_list_services` | *none* | List all registered system daemons (Unbound, WireGuard, OpenVPN, Kea, Suricata) and their running states. |
+| `opnsense_manage_service` | `service_name`, `action` (`start`/`stop`/`restart`/`status`) | Start, stop, or restart a specific service. |
+| `opnsense_get_unbound_status` | *none* | Unbound DNS resolver health, query statistics, and uptime. |
+| `opnsense_list_dns_overrides` | `search_phrase` | List custom local DNS host overrides configured in Unbound. |
+
+### 6. Network Diagnostics
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_ping` | `host`, `count` (default: 4) | Send ICMP echo requests from the router to a target host or IP. Includes input sanitization against command injection. |
+| `opnsense_traceroute` | `host` | Perform traceroute from the router to map hops and latency. |
+| `opnsense_dns_lookup` | `host` | Resolve hostnames or reverse-resolve IPs using the router's DNS stack. |
+| `opnsense_check_port` | `host`, `port`, `timeout_seconds` | Test TCP socket reachability to a remote endpoint from the router. |
+
+### 7. Direct SSH, `configctl` & Raw API
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_ssh_command` | `command` | Execute arbitrary shell commands on FreeBSD (`pfctl -sr`, `sockstat`, `netstat`, `pkg info`, `dmesg`). Non-modifying commands are permitted even in read-only mode. |
+| `opnsense_configctl` | `subsystem`, `action`, `arguments` | Run OPNsense IPC commands (`configctl filter reload`, `configctl interface dump arp`, etc.). |
+| `opnsense_get_config_xml` | `section` (optional tag), `max_lines` | Read router configuration from `/conf/config.xml` (or extract specific XML blocks like `interfaces`, `filter`, `webgui`). |
+| `opnsense_get_system_log` | `log_type`, `lines` | Read circular logs using `clog` or standard files (`system`, `filter`, `dhcpd`, `unbound`, `suricata`). |
+| `opnsense_raw_api_call` | `method`, `endpoint`, `params`, `json_data` | Execute arbitrary GET or POST calls to any OPNsense core or plugin endpoint. |
 
 ---
 
@@ -143,33 +196,38 @@ opnsense_apply_firewall_rules()
 
 ## Installation & Setup
 
-### Option 1: Local Python (Recommended)
+### Prerequisites
+- Python 3.10+ (Python 3.13 tested and supported)
+- Network access from your machine to the OPNsense router (HTTPS port 443/444 and SSH port 22/custom)
 
-1. Clone the repository:
+### Local Python Setup
+
+1. **Clone the repository:**
    ```bash
-   git clone https://github.com/your-username/mcp_opnsense.git
+   git clone https://github.com/opentreecz/mcp_opnsense.git
    cd mcp_opnsense
    ```
 
-2. Create virtual environment and install:
+2. **Create virtual environment and install:**
    ```bash
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -e .
    ```
 
-3. Configure your `.env` file:
+3. **Configure environment:**
    ```bash
    cp .env.example .env
-   # Edit .env with your router credentials
+   # Edit .env with your router IP, API keys, and SSH credentials
    ```
 
-### Option 2: Docker / Docker Compose
+### Docker Setup
 
-Build and run as an SSE service or containerized stdio:
+Build and run as an SSE service:
 ```bash
 docker compose up -d
 ```
+The SSE endpoint will be available at `http://localhost:8000/sse`.
 
 ---
 
@@ -177,17 +235,18 @@ docker compose up -d
 
 | Variable | Description | Default |
 |---|---|---|
-| `OPNSENSE_URL` | Base HTTPS URL of your OPNsense GUI | `https://192.168.1.1` |
+| `OPNSENSE_URL` | Base HTTPS URL of your OPNsense GUI (e.g. `https://192.168.1.1` or `https://192.168.1.1:444`) | `https://127.0.0.1` |
 | `OPNSENSE_API_KEY` | API Key generated in OPNsense under *System > Access > Users* | *Required for REST* |
 | `OPNSENSE_API_SECRET` | API Secret generated with the key | *Required for REST* |
-| `OPNSENSE_VERIFY_SSL` | Verify SSL certificate (`false` recommended for self-signed certs) | `false` |
+| `OPNSENSE_VERIFY_SSL` | Verify SSL certificate (`false` recommended for self-signed certificates) | `false` |
 | `OPNSENSE_TIMEOUT` | HTTP REST API timeout in seconds | `30` |
 | `OPNSENSE_SSH_ENABLED` | Enable direct SSH tools and fallbacks | `true` |
-| `OPNSENSE_SSH_HOST` | SSH hostname/IP (defaults to host from `OPNSENSE_URL`) | Auto |
+| `OPNSENSE_SSH_HOST` | SSH hostname/IP (defaults to hostname in `OPNSENSE_URL` if omitted) | Auto |
 | `OPNSENSE_SSH_PORT` | SSH port | `22` |
-| `OPNSENSE_SSH_USER` | SSH username | `root` |
+| `OPNSENSE_SSH_USER` | SSH username (typically `root` for `configctl` and `pfctl`) | `root` |
 | `OPNSENSE_SSH_KEY_PATH` | Path to private SSH key (e.g. `~/.ssh/id_ed25519`) | `None` |
-| `OPNSENSE_SSH_PASSWORD` | Password (if not using SSH key) | `None` |
+| `OPNSENSE_SSH_KEY_PASSPHRASE` | Passphrase for encrypted private key | `None` |
+| `OPNSENSE_SSH_PASSWORD` | Password (used if SSH key is not provided) | `None` |
 | `OPNSENSE_SSH_TIMEOUT` | SSH execution timeout in seconds | `20` |
 | `OPNSENSE_READONLY` | Restrict destructive/modifying operations | `false` |
 
@@ -196,7 +255,8 @@ docker compose up -d
 ## Client Integration Guides
 
 ### 1. Claude Desktop
-Add to your `claude_desktop_config.json`:
+Add to your `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS):
+
 ```json
 {
   "mcpServers": {
@@ -204,27 +264,28 @@ Add to your `claude_desktop_config.json`:
       "command": "/home/lukas/git/mcp_opnsense/.venv/bin/mcp-opnsense",
       "args": ["--transport", "stdio"],
       "env": {
-        "OPNSENSE_URL": "https://192.168.1.1",
+        "OPNSENSE_URL": "https://192.168.1.1:444",
         "OPNSENSE_API_KEY": "your_api_key_here",
         "OPNSENSE_API_SECRET": "your_api_secret_here",
         "OPNSENSE_VERIFY_SSL": "false",
         "OPNSENSE_SSH_ENABLED": "true",
-        "OPNSENSE_SSH_KEY_PATH": "/home/lukas/.ssh/id_ed25519"
+        "OPNSENSE_SSH_KEY_PATH": "/home/lukas/.ssh/id_ed25519",
+        "OPNSENSE_READONLY": "false"
       }
     }
   }
 }
 ```
 
-### 2. Claude Code
-Add with the Claude CLI:
+### 2. Claude Code (CLI)
+Register with the Claude Code CLI:
 ```bash
 claude mcp add opnsense \
   -- /home/lukas/git/mcp_opnsense/.venv/bin/mcp-opnsense --transport stdio
 ```
 
 ### 3. OpenCode & Codex
-In your `opencode.json` or project MCP config:
+In your `opencode.json` or project MCP configuration:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
@@ -233,18 +294,21 @@ In your `opencode.json` or project MCP config:
       "command": "/home/lukas/git/mcp_opnsense/.venv/bin/mcp-opnsense",
       "args": ["--transport", "stdio"],
       "env": {
-        "OPNSENSE_URL": "https://192.168.1.1",
+        "OPNSENSE_URL": "https://192.168.1.1:444",
         "OPNSENSE_API_KEY": "your_api_key",
         "OPNSENSE_API_SECRET": "your_api_secret",
-        "OPNSENSE_VERIFY_SSL": "false"
+        "OPNSENSE_VERIFY_SSL": "false",
+        "OPNSENSE_SSH_ENABLED": "true",
+        "OPNSENSE_SSH_KEY_PATH": "/home/lukas/.ssh/id_ed25519",
+        "OPNSENSE_READONLY": "false"
       }
     }
   }
 }
 ```
 
-### 4. Antigravity / Cursor
-In your client settings or workspace MCP configuration:
+### 4. Antigravity & Cursor
+In your client settings (`mcp.json` or Antigravity tool settings):
 ```json
 {
   "mcpServers": {
@@ -262,25 +326,36 @@ In your client settings or workspace MCP configuration:
 
 1. Log into your OPNsense Web GUI.
 2. Navigate to **System > Access > Users**.
-3. Select or create an administrative user (e.g. `root` or dedicated `mcp-admin`).
-4. Scroll to the **API keys** section and click the **+** (Add) button.
-5. Your browser will download a text file containing:
-   - `key=...` (set as `OPNSENSE_API_KEY`)
-   - `secret=...` (set as `OPNSENSE_API_SECRET`)
-6. Ensure the user belongs to an administrative group that has privileges for the desired endpoints.
+3. Select an existing user (such as `root`) or create a dedicated administrative user (e.g., `mcp-admin`).
+4. Scroll down to the **API keys** section and click the **+** (Add) button.
+5. Your browser will download a text file with:
+   - `key=...` &rarr; set as `OPNSENSE_API_KEY`
+   - `secret=...` &rarr; set as `OPNSENSE_API_SECRET`
+6. Verify that the user belongs to the `admins` group or has permission assigned for the relevant endpoints.
 
 ---
 
-## Development & Testing
+## Troubleshooting & Best Practices
+
+1. **Self-Signed Certificates & InsecureRequestWarning**:
+   Routers usually operate with self-signed SSL certificates. `mcp_opnsense` sets `OPNSENSE_VERIFY_SSL=false` by default and automatically suppresses urllib3 warnings to prevent spurious text from breaking the MCP stdio JSON-RPC stream.
+2. **SSH Authentication (Key vs Password)**:
+   SSH key authentication (`OPNSENSE_SSH_KEY_PATH`) is strongly recommended over passwords. Ensure the public key is saved in OPNsense under **System > Access > Users > (User) > Authorized keys**.
+3. **Applying Firewall Changes**:
+   Changes made using `opnsense_add_firewall_rule`, `opnsense_update_firewall_rule`, or `opnsense_delete_firewall_rule` modify the staged configuration. Always call `opnsense_apply_firewall_rules()` afterward to load the changes into the running FreeBSD packet filter (`pf`).
+
+---
+
+## Testing & Development
 
 Run unit tests:
 ```bash
-pytest -v
+.venv/bin/pytest -v
 ```
 
 Run linter:
 ```bash
-ruff check .
+.venv/bin/ruff check .
 ```
 
 ---
