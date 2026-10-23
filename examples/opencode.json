@@ -1,5 +1,5 @@
 {
-  "_comment": "Add the 'opnsense' block to the 'mcp' section of your opencode.json. OpenCode uses type 'local' for stdio-based MCP servers.",
+  "_comment": "Add the 'opnsense' block to the 'mcp' section of ~/.config/opencode/config.json (or your project's opencode.json). OpenCode uses type 'local' for stdio-based MCP servers.",
   "mcp": {
     "opnsense": {
       "type": "local",

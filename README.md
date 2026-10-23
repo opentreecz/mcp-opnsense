@@ -284,24 +284,20 @@ claude mcp add opnsense \
   -- /home/lukas/git/mcp_opnsense/.venv/bin/mcp-opnsense --transport stdio
 ```
 
-### 3. OpenCode & Codex
-In your `opencode.json` or project MCP configuration:
+### 3. OpenCode
+In your global OpenCode config `~/.config/opencode/config.json` (under the `"mcp"` block):
 ```json
 {
-  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "opnsense": {
-      "command": "/home/lukas/git/mcp_opnsense/.venv/bin/mcp-opnsense",
-      "args": ["--transport", "stdio"],
-      "env": {
-        "OPNSENSE_URL": "https://192.168.1.1:444",
-        "OPNSENSE_API_KEY": "your_api_key",
-        "OPNSENSE_API_SECRET": "your_api_secret",
-        "OPNSENSE_VERIFY_SSL": "false",
-        "OPNSENSE_SSH_ENABLED": "true",
-        "OPNSENSE_SSH_KEY_PATH": "/home/lukas/.ssh/id_ed25519",
-        "OPNSENSE_READONLY": "false"
-      }
+      "type": "local",
+      "command": [
+        "/home/lukas/git/mcp_opnsense/.venv/bin/mcp-opnsense",
+        "--env-file",
+        "/home/lukas/git/mcp_opnsense/.env"
+      ],
+      "enabled": true,
+      "timeout": 30000
     }
   }
 }
