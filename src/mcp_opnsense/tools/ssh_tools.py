@@ -2,12 +2,50 @@
 
 from __future__ import annotations
 
+import re
 import shlex
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from mcp.server.fastmcp.exceptions import ToolError
 
 from mcp_opnsense.ssh_client import OPNsenseSSHClient, OPNsenseSSHError
+
+_SECTION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
+_CONFIG_MAX_BYTES = 20_000_000
+
+
+def extract_xml_section(text: str, section: str) -> Optional[List[str]]:
+    """Return the lines of one XML element from indented config.xml text.
+
+    The shallowest (least indented) element named ``section`` wins, so
+    ``interfaces`` resolves to the top-level element rather than a nested one.
+    The element ends at the closing tag with the same indentation, so later
+    elements with the same name (or self-closing ones) cannot extend the range.
+    Returns None when the element does not exist.
+    """
+    tag = re.escape(section)
+    open_re = re.compile(rf"^(\s*)<{tag}(\s[^>]*)?(/?)>\s*$")
+    lines = text.splitlines()
+
+    best: Optional[Tuple[int, int, bool]] = None  # (indent, index, self_closing)
+    for i, line in enumerate(lines):
+        m = open_re.match(line)
+        if m and (best is None or len(m.group(1)) < best[0]):
+            best = (len(m.group(1)), i, m.group(3) == "/")
+            if best[0] == 0:
+                break
+    if best is None:
+        return None
+
+    indent, start, self_closing = best
+    if self_closing:
+        return [lines[start]]
+
+    close_re = re.compile(rf"^\s{{{indent}}}</{tag}>\s*$")
+    for j in range(start + 1, len(lines)):
+        if close_re.match(lines[j]):
+            return lines[start : j + 1]
+    return lines[start:]  # unterminated; return what exists
 
 
 def register_ssh_tools(mcp: Any, ssh_client: OPNsenseSSHClient) -> None:
@@ -80,18 +118,36 @@ def register_ssh_tools(mcp: Any, ssh_client: OPNsenseSSHClient) -> None:
                      If omitted, reads from the beginning up to max_lines.
             max_lines: Maximum number of lines to return (default: 300).
         """
+        max_lines = max(1, max_lines)
+        if section and not _SECTION_RE.match(section):
+            raise ToolError(f"Invalid section name '{section}': use only letters, digits, '_', '-', '.'.")
+
         try:
-            if section:
-                # Use xmllint or awk/sed via SSH to extract the tag cleanly
-                cmd = f"sed -n '/<{section}>/,/<\\/{section}>/p' /conf/config.xml | head -n {max_lines}"
-                res = ssh_client.execute_command(cmd)
-                return {"section": section, "content": res["stdout"]}
-            else:
-                cmd = f"head -n {max_lines} /conf/config.xml"
-                res = ssh_client.execute_command(cmd)
-                return {"preview": res["stdout"]}
+            text = ssh_client.read_file("/conf/config.xml", max_bytes=_CONFIG_MAX_BYTES)
         except OPNsenseSSHError as e:
             raise ToolError(f"Failed to read /conf/config.xml: {e}")
+
+        if section:
+            lines = extract_xml_section(text, section)
+            if lines is None:
+                raise ToolError(f"Section '{section}' not found in /conf/config.xml.")
+            key = "content"
+        else:
+            lines = text.splitlines()
+            key = "preview"
+
+        total = len(lines)
+        truncated = total > max_lines
+        result: Dict[str, Any] = {
+            key: "\n".join(lines[:max_lines]),
+            "total_lines": total,
+            "truncated": truncated,
+        }
+        if section:
+            result["section"] = section
+        if truncated:
+            result["note"] = f"Output cut at {max_lines} of {total} lines; raise max_lines to see more."
+        return result
 
     @mcp.tool()
     def opnsense_get_system_log(log_type: str = "system", lines: int = 50) -> Dict[str, Any]:

@@ -10,6 +10,14 @@ from mcp_opnsense.api_client import OPNsenseAPIClient, OPNsenseAPIError
 from mcp_opnsense.ssh_client import OPNsenseSSHClient, OPNsenseSSHError
 
 
+def _pct(value: Any) -> float:
+    """Parse a '12.34%' style value; unparsable values sort last."""
+    try:
+        return float(str(value).rstrip("%"))
+    except ValueError:
+        return -1.0
+
+
 def register_system_tools(mcp: Any, api_client: OPNsenseAPIClient, ssh_client: OPNsenseSSHClient) -> None:
     """Register system-related tools on the FastMCP instance."""
 
@@ -36,11 +44,14 @@ def register_system_tools(mcp: Any, api_client: OPNsenseAPIClient, ssh_client: O
     def opnsense_get_system_info() -> Dict[str, Any]:
         """Get router hardware, version, hostname, and OS release information."""
         try:
-            # Try core system_information
             try:
-                return api_client.get("core/system/system_information")
+                return api_client.get("diagnostics/system/systemInformation")
             except OPNsenseAPIError:
-                return api_client.get("core/firmware/info")
+                # core/firmware/info embeds the full package catalog; keep scalar fields only.
+                info = api_client.get("core/firmware/info")
+                if isinstance(info, dict):
+                    return {k: v for k, v in info.items() if not isinstance(v, (list, dict))}
+                return info
         except OPNsenseAPIError as e:
             if ssh_client.config.ssh_enabled:
                 try:
@@ -51,10 +62,24 @@ def register_system_tools(mcp: Any, api_client: OPNsenseAPIClient, ssh_client: O
             raise ToolError(f"Failed to get system information: {e}")
 
     @mcp.tool()
-    def opnsense_get_system_activity() -> Dict[str, Any]:
-        """Get current system activity, top processes, CPU, and memory consumption."""
+    def opnsense_get_system_activity(top: int = 15) -> Dict[str, Any]:
+        """Get current system activity: load, CPU/memory summary and the busiest processes.
+
+        Args:
+            top: Number of processes to return, ordered by CPU usage (default 15). Idle threads are skipped.
+        """
+        top = max(1, min(top, 200))
         try:
-            return api_client.get("core/system/activity")
+            data = api_client.get("diagnostics/activity/getActivity")
+            if isinstance(data, dict) and isinstance(data.get("details"), list):
+                procs = [p for p in data["details"] if not str(p.get("COMMAND", "")).startswith("[idle")]
+                procs.sort(key=lambda p: _pct(p.get("WCPU")), reverse=True)
+                return {
+                    "headers": data.get("headers", []),
+                    "total_processes": len(data["details"]),
+                    "top_processes": procs[:top],
+                }
+            return data
         except OPNsenseAPIError as e:
             if ssh_client.config.ssh_enabled:
                 try:

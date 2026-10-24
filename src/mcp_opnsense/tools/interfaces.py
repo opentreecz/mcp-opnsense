@@ -9,15 +9,45 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp_opnsense.api_client import OPNsenseAPIClient, OPNsenseAPIError
 from mcp_opnsense.ssh_client import OPNsenseSSHClient, OPNsenseSSHError
 
+_NOISY_INTERFACE_KEYS = ("capabilities", "options", "supported_media", "media_raw", "macaddr_hw", "nd6")
+
+
+def _compact_interface(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove hardware noise and empty config values from one interface row."""
+    out = {k: v for k, v in row.items() if k not in _NOISY_INTERFACE_KEYS}
+    cfg = out.get("config")
+    if isinstance(cfg, dict):
+        out["config"] = {k: v for k, v in cfg.items() if v not in ("", None) and not k.startswith("adv_")}
+    return out
+
 
 def register_interface_tools(mcp: Any, api_client: OPNsenseAPIClient, ssh_client: OPNsenseSSHClient) -> None:
     """Register interface and routing tools on FastMCP."""
 
     @mcp.tool()
-    def opnsense_get_interfaces() -> Dict[str, Any]:
-        """Get overview of all network interfaces (LAN, WAN, OPT, VLANs, WireGuard, etc.), including IP addresses, link status, and packet statistics."""
+    def opnsense_get_interfaces(interface: Optional[str] = None, compact: bool = True) -> Dict[str, Any]:
+        """Get overview of all network interfaces (LAN, WAN, OPT, VLANs, WireGuard, etc.), including IP addresses, link status, and configuration.
+
+        Args:
+            interface: Optional filter, exact case-insensitive match on identifier (e.g. 'opt1'),
+                       device (e.g. 'vmx0') or description (e.g. 'guest').
+            compact: Drop hardware capability/option lists and empty configuration fields (default True).
+                     Set to False for the raw API output.
+        """
         try:
-            return api_client.get("interfaces/overview/interfacesInfo")
+            data = api_client.get("interfaces/overview/interfacesInfo")
+            if isinstance(data, dict) and isinstance(data.get("rows"), list):
+                rows = data["rows"]
+                if interface:
+                    needle = interface.lower()
+                    rows = [
+                        r for r in rows
+                        if needle in [str(r.get(k, "")).lower() for k in ("identifier", "device", "description")]
+                    ]
+                if compact:
+                    rows = [_compact_interface(r) for r in rows]
+                return {**data, "rows": rows, "total": len(rows), "rowCount": len(rows)}
+            return data
         except OPNsenseAPIError as e:
             if ssh_client.config.ssh_enabled:
                 try:
