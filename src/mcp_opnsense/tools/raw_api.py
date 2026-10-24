@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from mcp.server.fastmcp.exceptions import ToolError
 
 from mcp_opnsense.api_client import OPNsenseAPIClient, OPNsenseAPIError
+from mcp_opnsense.redaction import redact_credentials
 
 
 def register_raw_api_tools(mcp: Any, api_client: OPNsenseAPIClient) -> None:
@@ -18,6 +19,7 @@ def register_raw_api_tools(mcp: Any, api_client: OPNsenseAPIClient) -> None:
         endpoint: str,
         params: Optional[Dict[str, Any]] = None,
         json_data: Optional[Dict[str, Any]] = None,
+        include_secrets: bool = False,
     ) -> Any:
         """Call any arbitrary OPNsense REST API endpoint directly.
 
@@ -29,6 +31,8 @@ def register_raw_api_tools(mcp: Any, api_client: OPNsenseAPIClient) -> None:
             endpoint: API path relative to `/api/` (e.g. 'wireguard/client/searchClient', 'openvpn/instances/search', 'ids/service/status')
             params: Optional query parameters for GET/POST
             json_data: Optional JSON body payload for POST
+            include_secrets: Explicitly return credential fields (default False).
+                Default redaction covers known JSON fields, not arbitrary text.
         """
         meth = method.upper().strip()
         if meth not in ("GET", "POST"):
@@ -41,11 +45,12 @@ def register_raw_api_tools(mcp: Any, api_client: OPNsenseAPIClient) -> None:
                 raise ToolError(str(e))
 
         try:
-            return api_client.request(
+            result = api_client.request(
                 method=meth,
                 endpoint=endpoint,
                 params=params,
                 json_data=json_data,
             )
+            return result if include_secrets else redact_credentials(result)
         except (OPNsenseAPIError, PermissionError) as e:
             raise ToolError(f"API call {meth} {endpoint} failed: {e}")

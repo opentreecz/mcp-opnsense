@@ -20,6 +20,7 @@ from mcp_opnsense.tools.raw_api import register_raw_api_tools
 from mcp_opnsense.tools.services import register_service_tools
 from mcp_opnsense.tools.ssh_tools import register_ssh_tools
 from mcp_opnsense.tools.system import register_system_tools
+from mcp_opnsense.tools.vpn import register_vpn_tools
 
 # Configure logging to stderr only, preserving stdout for stdio JSON-RPC
 logging.basicConfig(
@@ -57,6 +58,7 @@ def create_server(config: Optional[Config] = None) -> FastMCP:
     register_diagnostics_tools(mcp, api_client, ssh_client)
     register_ssh_tools(mcp, ssh_client)
     register_raw_api_tools(mcp, api_client)
+    register_vpn_tools(mcp, api_client)
 
     return mcp
 

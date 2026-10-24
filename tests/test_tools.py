@@ -57,6 +57,7 @@ async def test_tools_registered(test_server):
         "opnsense_get_arp_table",
         "opnsense_get_dhcp_leases",
         "opnsense_get_routes",
+        "opnsense_get_vpn_overview",
         "opnsense_list_services",
         "opnsense_manage_service",
         "opnsense_get_unbound_status",
@@ -90,3 +91,65 @@ async def test_invalid_ping_host(test_server):
     with pytest.raises(ToolError) as exc:
         await test_server.call_tool("opnsense_ping", {"host": "1.1.1.1; rm -rf /"})
     assert "Invalid host address" in str(exc.value)
+
+
+CONFIG_SAMPLE = """<opnsense>
+  <interfaces>
+    <wan>
+      <if>vmx0</if>
+    </wan>
+  </interfaces>
+  <unbound>
+    <interfaces/>
+    <dot>
+      <enabled>1</enabled>
+    </dot>
+  </unbound>
+  <system>
+    <hostname>fw</hostname>
+  </system>
+</opnsense>
+"""
+
+
+def test_extract_xml_section_stops_at_matching_close():
+    from mcp_opnsense.tools.ssh_tools import extract_xml_section
+
+    lines = extract_xml_section(CONFIG_SAMPLE, "interfaces")
+    assert lines[0] == "  <interfaces>"
+    assert lines[-1] == "  </interfaces>"
+    assert not any("unbound" in line or "<dot" in line for line in lines)
+
+
+def test_extract_xml_section_missing_and_selfclosing():
+    from mcp_opnsense.tools.ssh_tools import extract_xml_section
+
+    assert extract_xml_section(CONFIG_SAMPLE, "nope") is None
+    assert extract_xml_section("<a>\n    <x/>\n</a>\n", "x") == ["    <x/>"]
+
+
+@pytest.mark.asyncio
+async def test_config_xml_rejects_injection(test_server):
+    with pytest.raises(ToolError) as exc:
+        await test_server.call_tool("opnsense_get_config_xml", {"section": "x'; rm -rf /; '"})
+    assert "Invalid section name" in str(exc.value)
+
+
+def test_compact_interface_drops_noise():
+    from mcp_opnsense.tools.interfaces import _compact_interface
+
+    row = {
+        "device": "vmx0",
+        "capabilities": ["rxcsum"],
+        "nd6": {"flags": []},
+        "config": {"if": "vmx0", "spoofmac": "", "adv_dhcp_send_options": "x", "mtu": "1500"},
+    }
+    out = _compact_interface(row)
+    assert out == {"device": "vmx0", "config": {"if": "vmx0", "mtu": "1500"}}
+
+
+def test_pct_parsing():
+    from mcp_opnsense.tools.system import _pct
+
+    assert _pct("12.5%") == 12.5
+    assert _pct(None) == -1.0
