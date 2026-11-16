@@ -56,29 +56,31 @@ The server exposes 35 specialized tools organized into 7 domains:
 | `opnsense_delete_firewall_rule` | `uuid` | Delete a firewall filter rule by UUID. |
 | `opnsense_apply_firewall_rules` | *none* | Commit and reload pending rule changes into the active kernel packet filter (`pf`). |
 
-### 2. Firewall Aliases (IP Groups, Ports, GeoIP)
+### 2. Firewall Aliases & Port Forwarding (DNAT)
 | Tool Name | Arguments | Description |
 |---|---|---|
 | `opnsense_list_aliases` | `search_phrase` | List and search firewall aliases (hosts, networks, ports, URLs, GeoIP). |
 | `opnsense_get_alias` | `uuid` | Retrieve configuration and IP list of a specific alias. |
-| `opnsense_add_alias` | `alias_data` (dict) | Create a new alias with name, type, content, and description. |
-| `opnsense_update_alias` | `uuid`, `alias_data` (dict) | Update an existing alias. |
+| `opnsense_add_alias` | `alias_data` (dict) | Create a new alias with name, type, content, and description. Validates payload. |
+| `opnsense_update_alias` | `uuid`, `alias_data` (dict) | Update an existing alias. Validates payload. |
 | `opnsense_delete_alias` | `uuid` | Remove an alias. |
 | `opnsense_apply_aliases` | *none* | Reconfigure and refresh alias tables in the firewall engine. |
+| `opnsense_list_port_forwards` | `search_phrase` | List Destination NAT / Port Forwarding rules (`firewall/d_nat/searchRule`). |
+| `opnsense_get_port_forward` | `uuid` | Retrieve details of a specific port forward rule. |
 
 ### 3. System & Lifecycle
 | Tool Name | Arguments | Description |
 |---|---|---|
 | `opnsense_get_system_status` | *none* | Overall health, CPU/RAM usage, swap, disk partitions, and load average. |
 | `opnsense_get_system_info` | *none* | Hardware platform, OPNsense release version, FreeBSD kernel version, and hostname. |
-| `opnsense_get_system_activity` | *none* | Real-time process list (top processes, thread states, CPU time). |
+| `opnsense_get_system_activity` | `top` (default 15) | Load/CPU/memory header plus the busiest processes by CPU (idle threads skipped). |
 | `opnsense_get_firmware_status` | *none* | Check for pending system and package updates. |
 | `opnsense_reboot_system` | `confirm` (bool) | Reboot the router. Requires explicit `confirm=True` and write permissions. |
 
 ### 4. Interfaces & Routing
 | Tool Name | Arguments | Description |
 |---|---|---|
-| `opnsense_get_interfaces` | *none* | Interface summary (WAN, LAN, OPT, VLANs, WireGuard), IP addresses, MTU, link state. |
+| `opnsense_get_interfaces` | `interface` (id/device/description), `compact` (default true) | Interface summary (WAN, LAN, OPT, VLANs, WireGuard), IP addresses, MTU, link state. Compact mode drops hardware capability lists and empty config fields. |
 | `opnsense_get_arp_table` | *none* | Active ARP table mapping IP addresses to MAC addresses and network interfaces. |
 | `opnsense_get_dhcp_leases` | `search_phrase` | Active dynamic DHCP leases and hostnames (supports both ISC DHCP and Kea DHCP). |
 | `opnsense_get_routes` | *none* | System routing table (IPv4 and IPv6 routes, default gateways, interface bindings). |
@@ -90,23 +92,51 @@ The server exposes 35 specialized tools organized into 7 domains:
 | `opnsense_manage_service` | `service_name`, `action` (`start`/`stop`/`restart`/`status`) | Start, stop, or restart a specific service. |
 | `opnsense_get_unbound_status` | *none* | Unbound DNS resolver health, query statistics, and uptime. |
 | `opnsense_list_dns_overrides` | `search_phrase` | List custom local DNS host overrides configured in Unbound. |
+| `opnsense_get_dns_override` | `uuid` (optional) | Retrieve details or template for an Unbound DNS host override. |
+| `opnsense_add_dns_override` | `host_data` (dict) | Add a new host override (hostname, domain, server IP). Validates payload. |
+| `opnsense_update_dns_override` | `uuid`, `host_data` (dict) | Update an existing host override by UUID. Validates payload. |
+| `opnsense_delete_dns_override` | `uuid` | Delete an Unbound host override by UUID. |
+| `opnsense_apply_dns` | *none* | Reconfigure and reload Unbound DNS resolver (`unbound/service/reconfigure`). |
+
+### 5a. VPN (IPsec Connections, OpenVPN Instances, WireGuard)
+| Tool Name | Arguments | Description |
+|---|---|---|
+| `opnsense_get_vpn_overview` | `limit` (default 50) | Configuration inventory: IPsec connections and pools, OpenVPN instances, WireGuard servers and peers. Allowlisted fields only — never keys or passwords. Legacy IPsec/OpenVPN entries are not included. |
+| `opnsense_get_vpn_status` | `active_only` (default false) | Live state: WireGuard handshakes per peer (`online`/`stale`/`offline`), OpenVPN sessions, IPsec SAs and pool leases with usernames. Use it to confirm a client really connected. |
 
 ### 6. Network Diagnostics
 | Tool Name | Arguments | Description |
 |---|---|---|
 | `opnsense_ping` | `host`, `count` (default: 4) | Send ICMP echo requests from the router to a target host or IP. Includes input sanitization against command injection. |
 | `opnsense_traceroute` | `host` | Perform traceroute from the router to map hops and latency. |
-| `opnsense_dns_lookup` | `host` | Resolve hostnames or reverse-resolve IPs using the router's DNS stack. |
-| `opnsense_check_port` | `host`, `port`, `timeout_seconds` | Test TCP socket reachability to a remote endpoint from the router. |
+| `opnsense_dns_lookup` | `host`, `nameserver` (optional) | Resolve hostnames or reverse-resolve IPs using the router's DNS stack or a specific nameserver. |
+| `opnsense_check_port` | `host`, `port`, `protocol` (tcp/udp), `source_ip`, `timeout_seconds` | Test TCP or UDP socket reachability to an endpoint from the router, optionally binding to a specific source IP (e.g. VPN pool address). |
 
 ### 7. Direct SSH, `configctl` & Raw API
 | Tool Name | Arguments | Description |
 |---|---|---|
-| `opnsense_ssh_command` | `command` | Execute arbitrary shell commands on FreeBSD (`pfctl -sr`, `sockstat`, `netstat`, `pkg info`, `dmesg`). Non-modifying commands are permitted even in read-only mode. |
+| `opnsense_ssh_command` | `command`, `include_secrets` (default false) | Execute shell commands on FreeBSD. Always run under POSIX `/bin/sh` (root's login shell is csh), so pipes, `2>/dev/null` and loops work without `sh -c`. In read-only mode only allowlisted diagnostics are accepted (see below). Output is redacted by default. |
 | `opnsense_configctl` | `subsystem`, `action`, `arguments` | Run OPNsense IPC commands (`configctl filter reload`, `configctl interface dump arp`, etc.). |
-| `opnsense_get_config_xml` | `section` (optional tag), `max_lines` | Read router configuration from `/conf/config.xml` (or extract specific XML blocks like `interfaces`, `filter`, `webgui`). |
+| `opnsense_get_config_xml` | `section` (optional tag), `max_lines`, `include_secrets` (default false) | Read `/conf/config.xml` or one XML block (`interfaces`, `filter`, `nat`, …). The section is extracted exactly (stops at its own closing tag), the result reports `total_lines`/`truncated`, and secrets are redacted by default. |
 | `opnsense_get_system_log` | `log_type`, `lines` | Read circular logs using `clog` or standard files (`system`, `filter`, `dhcpd`, `unbound`, `suricata`). |
-| `opnsense_raw_api_call` | `method`, `endpoint`, `params`, `json_data` | Execute arbitrary GET or POST calls to any OPNsense core or plugin endpoint. |
+| `opnsense_raw_api_call` | `method`, `endpoint`, `params`, `json_data`, `include_secrets` (default false) | Execute arbitrary GET or POST calls to any OPNsense core or plugin endpoint. Known credential fields in the JSON response are redacted by default. |
+
+### Secret redaction
+
+Several OPNsense endpoints return secrets in clear text (`trust/cert/search` → private keys, `auth/user/search` → password hashes and API keys, `ipsec/pre_shared_keys` → EAP secrets, WireGuard → private keys and PSKs). By default the server replaces them with `[REDACTED]`:
+
+- **JSON** (`opnsense_raw_api_call`): fields such as `password`, `prv`/`prv_payload`, `privkey`, `psk`, `Key`, `apikeys`, `otp_seed`, `*_token`, `*-hash`. Public material (`crt`, `pubkey`) is kept.
+- **Text** (`opnsense_ssh_command`, `opnsense_get_config_xml`): secret config.xml elements, PEM private keys, OpenVPN static keys, `secret =` / `PrivateKey =` / `PresharedKey =` lines (swanctl.conf, WireGuard configs) and key fields of `wg show dump` / `private-key` / `preshared-keys`.
+
+Pass `include_secrets=true` only when the value itself is needed. Redaction is pattern-based; formats it doesn't know are returned as-is.
+
+### Read-only command allowlist
+
+With `OPNSENSE_READONLY=true`, `opnsense_ssh_command` accepts a command only if **every** pipeline segment is an allowlisted read-only invocation and the command contains no `;`, `&`, redirection, backticks or `$(...)`. Allowed: `cat`, `grep`, `head`, `tail`, `ls`, `wc`, `netstat`, `sockstat`, `dmesg`, `host`, `dig`, `ping`, `traceroute`, …; with argument checks: `pfctl -s…`, `wg show`, `swanctl --list-…`, `pkg info|version|audit`, `ifconfig [-a|<if>]`, `arp -an`, `sysctl <name>` (no `=`), `configctl interface list|dump`. Anything else needs write access.
+
+### Firewall rule field formats
+
+`opnsense_add_firewall_rule` / `opnsense_update_firewall_rule` take MVC field values as strings. Common pitfalls: an interface's network is its identifier (`opt4`, not `opt4net`); `(self)` is the firewall itself; interface groups are `openvpn`, `wireguard`, `enc0` (IPsec); `icmptype` uses names (`echoreq`), not numbers; lower `sequence` runs first. Validation errors come back under `validations`.
 
 ---
 
@@ -122,7 +152,8 @@ OPNSENSE_READONLY=true
 ```
 When `OPNSENSE_READONLY=true`:
 - All modifying tools (`opnsense_add_firewall_rule`, `opnsense_delete_firewall_rule`, `opnsense_manage_service`, `opnsense_reboot_system`, arbitrary shell writes) are immediately blocked with a clear permission error.
-- Non-modifying diagnostic tools (reading firewall rules, status, ARP table, logs, ping, traceroute) remain fully accessible.
+- Non-modifying diagnostic tools (reading firewall rules, status, ARP table, logs, ping, traceroute, VPN overview/status) remain fully accessible.
+- `opnsense_ssh_command` only runs commands that pass the [read-only allowlist](#read-only-command-allowlist).
 
 To explicitly enable write operations, set:
 ```bash

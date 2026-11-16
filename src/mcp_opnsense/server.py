@@ -42,8 +42,11 @@ def create_server(config: Optional[Config] = None) -> FastMCP:
             "OPNsense Firewall & Router MCP Server.\n"
             "Provides tools to inspect, monitor, configure, and troubleshoot an OPNsense router "
             "over HTTPS REST API and SSH. Includes firewall rules, aliases, interface status, "
-            "DHCP leases, service management (Unbound DNS, WireGuard, Kea), network diagnostics "
-            "(ping, traceroute, port check), configctl, /conf/config.xml inspection, and generic API calls."
+            "DHCP leases, service management (Unbound DNS, WireGuard, Kea), VPN inventory and live "
+            "status (IPsec, OpenVPN, WireGuard), network diagnostics (ping, traceroute, port check), "
+            "configctl, /conf/config.xml inspection, and generic API calls.\n"
+            "Secrets are redacted by default; pass include_secrets=true only when a value is needed. "
+            "SSH commands run under /bin/sh (no need for `sh -c`)."
         ),
     )
 

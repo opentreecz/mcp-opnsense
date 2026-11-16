@@ -1,4 +1,4 @@
-"""Compact, credential-free VPN configuration inventory."""
+"""Compact, credential-free VPN configuration inventory and live status."""
 
 from typing import Any, Dict
 
@@ -58,3 +58,82 @@ def register_vpn_tools(mcp: Any, api_client: OPNsenseAPIClient) -> None:
                 "rows": [{key: row[key] for key in fields if key in row} for row in rows[:limit]],
             }
         return result
+
+    @mcp.tool()
+    def opnsense_get_vpn_status(active_only: bool = False) -> Dict[str, Any]:
+        """Live VPN state: WireGuard handshakes, OpenVPN sessions, IPsec SAs and leases.
+
+        Use this to confirm a client actually connected (configuration alone proves nothing).
+        WireGuard peer-status: 'online' = recent handshake, 'stale' = handshake older than
+        ~3 minutes, 'offline' = never. Only allowlisted fields are returned (no keys/secrets).
+
+        Args:
+            active_only: Only return currently connected peers/sessions/leases.
+        """
+        result: Dict[str, Any] = {}
+
+        def fetch(name: str, endpoint: str) -> Any:
+            try:
+                return api_client.get(endpoint)
+            except OPNsenseAPIError as exc:
+                result[name] = {"status": "unavailable", "http_status": exc.status_code}
+                return None
+
+        def pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
+            return {k: row[k] for k in fields if k in row}
+
+        wg = fetch("wireguard", "wireguard/service/show")
+        if isinstance(wg, dict) and isinstance(wg.get("rows"), list):
+            rows = [r for r in wg["rows"] if isinstance(r, dict)]
+            peers = [pick(r, _WG_PEER_FIELDS) for r in rows if r.get("type") == "peer"]
+            if active_only:
+                peers = [p for p in peers if p.get("peer-status") == "online"]
+            result["wireguard"] = {
+                "status": "ok",
+                "interfaces": [pick(r, _WG_IF_FIELDS) for r in rows if r.get("type") == "interface"],
+                "peers": peers,
+                "online": sum(1 for r in rows if r.get("type") == "peer" and r.get("peer-status") == "online"),
+            }
+
+        ovpn = fetch("openvpn", "openvpn/service/search_sessions")
+        if isinstance(ovpn, dict) and isinstance(ovpn.get("rows"), list):
+            rows = [pick(r, _OVPN_FIELDS) for r in ovpn["rows"] if isinstance(r, dict)]
+            clients = [r for r in rows if r.get("type") != "server"]
+            result["openvpn"] = {
+                "status": "ok",
+                "servers": [r for r in rows if r.get("type") == "server"],
+                "sessions": clients,
+                "connected": len(clients),
+            }
+
+        ike = fetch("ipsec", "ipsec/sessions/search_phase1")
+        leases = fetch("ipsec_leases", "ipsec/leases/pools")
+        if isinstance(ike, dict) and isinstance(ike.get("rows"), list):
+            sas = [pick(r, _IKE_FIELDS) for r in ike["rows"] if isinstance(r, dict)]
+            if active_only:
+                sas = [s for s in sas if s.get("connected")]
+            lease_rows = []
+            if isinstance(leases, dict) and isinstance(leases.get("leases"), list):
+                lease_rows = [pick(r, ("pool", "address", "online", "user"))
+                              for r in leases["leases"] if isinstance(r, dict)]
+                if active_only:
+                    lease_rows = [r for r in lease_rows if r.get("online")]
+                result.pop("ipsec_leases", None)
+            result["ipsec"] = {"status": "ok", "connections": sas, "leases": lease_rows,
+                               "online": sum(1 for r in lease_rows if r.get("online"))}
+        return result
+
+
+_WG_PEER_FIELDS = (
+    "name", "ifname", "allowed-ips", "endpoint", "peer-status", "latest-handshake-age",
+    "latest-handshake-epoch", "transfer-rx", "transfer-tx",
+)
+_WG_IF_FIELDS = ("name", "if", "listen-port", "status", "public-key")
+_OVPN_FIELDS = (
+    "id", "description", "type", "status", "common_name", "username", "real_address",
+    "virtual_address", "bytes_received", "bytes_sent", "connected_since",
+)
+_IKE_FIELDS = (
+    "name", "phase1desc", "version", "connected", "local-id", "remote-id", "remote-addrs",
+    "install-time", "bytes-in", "bytes-out",
+)

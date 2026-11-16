@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from mcp.server.fastmcp.exceptions import ToolError
 
@@ -69,19 +69,24 @@ def register_diagnostics_tools(mcp: Any, api_client: OPNsenseAPIClient, ssh_clie
         raise ToolError("Traceroute requires SSH to be enabled and configured.")
 
     @mcp.tool()
-    def opnsense_dns_lookup(host: str) -> Dict[str, Any]:
-        """Perform DNS resolution from the router's resolver.
+    def opnsense_dns_lookup(host: str, nameserver: Optional[str] = None) -> Dict[str, Any]:
+        """Perform DNS resolution from the router's resolver or a specified nameserver.
 
         Args:
             host: Domain name or IP address to resolve.
+            nameserver: Optional DNS server IP to query (e.g. '127.0.0.1', '192.168.78.1', or '10.10.10.1').
         """
         valid_host = _validate_host(host)
 
         if ssh_client.config.ssh_enabled:
             try:
-                cmd = f"host {shlex.quote(valid_host)}"
+                cmd_parts = ["host", shlex.quote(valid_host)]
+                if nameserver:
+                    valid_ns = _validate_host(nameserver)
+                    cmd_parts.append(shlex.quote(valid_ns))
+                cmd = " ".join(cmd_parts)
                 res = ssh_client.execute_command(cmd)
-                return {"result": res["stdout"], "error": res["stderr"]}
+                return {"result": res["stdout"], "error": res["stderr"], "exit_code": res["exit_code"]}
             except OPNsenseSSHError:
                 pass
 
@@ -91,30 +96,53 @@ def register_diagnostics_tools(mcp: Any, api_client: OPNsenseAPIClient, ssh_clie
             raise ToolError(f"Failed to perform DNS lookup for {valid_host}: {e}")
 
     @mcp.tool()
-    def opnsense_check_port(host: str, port: int, timeout_seconds: int = 5) -> Dict[str, Any]:
-        """Test TCP socket connection from the router to a specific target host and port (like nc/telnet).
+    def opnsense_check_port(
+        host: str,
+        port: int,
+        protocol: str = "tcp",
+        source_ip: Optional[str] = None,
+        timeout_seconds: int = 5,
+    ) -> Dict[str, Any]:
+        """Test TCP or UDP socket connection from the router to a specific target host and port (like nc/telnet).
 
         Args:
             host: Target hostname or IP.
             port: Port number (1-65535).
+            protocol: 'tcp' (default) or 'udp'.
+            source_ip: Optional source IP interface address to bind to (e.g. '10.10.10.1' for WireGuard or '10.8.1.1').
             timeout_seconds: Connect timeout in seconds (default: 5).
         """
         valid_host = _validate_host(host)
         if not (1 <= port <= 65535):
             raise ToolError(f"Invalid port {port}. Must be between 1 and 65535.")
 
+        proto = protocol.lower().strip()
+        if proto not in ("tcp", "udp"):
+            raise ToolError(f"Invalid protocol '{protocol}'. Must be 'tcp' or 'udp'.")
+
         timeout_sec = max(1, min(timeout_seconds, 15))
 
         if ssh_client.config.ssh_enabled:
             try:
-                cmd = f"nc -z -w {timeout_sec} {shlex.quote(valid_host)} {port}"
+                cmd_parts = ["nc"]
+                if proto == "udp":
+                    cmd_parts.append("-u")
+                cmd_parts.extend(["-z", f"-w {timeout_sec}"])
+                if source_ip:
+                    valid_source = _validate_host(source_ip)
+                    cmd_parts.extend(["-s", shlex.quote(valid_source)])
+                cmd_parts.extend([shlex.quote(valid_host), str(port)])
+                cmd = " ".join(cmd_parts)
+
                 res = ssh_client.execute_command(cmd)
                 is_open = res["exit_code"] == 0
                 return {
                     "host": valid_host,
                     "port": port,
+                    "protocol": proto,
+                    "source_ip": source_ip,
                     "open": is_open,
-                    "message": "Port is OPEN" if is_open else "Port is CLOSED or filtered",
+                    "message": f"Port is OPEN ({proto.upper()})" if is_open else f"Port is CLOSED or filtered ({proto.upper()})",
                 }
             except OPNsenseSSHError as e:
                 raise ToolError(f"Port check failed: {e}")

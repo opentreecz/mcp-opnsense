@@ -9,7 +9,8 @@ from mcp_opnsense.tools.vpn import register_vpn_tools
 class Registry:
     def tool(self):
         def register(fn):
-            self.overview = fn
+            if fn.__name__ == "opnsense_get_vpn_overview":
+                self.overview = fn
             return fn
         return register
 

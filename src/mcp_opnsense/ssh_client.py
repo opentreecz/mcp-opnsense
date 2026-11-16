@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 from typing import Any, Dict, Optional
 
 import paramiko
@@ -99,14 +100,18 @@ class OPNsenseSSHClient:
         use_sudo = self.config.ssh_use_sudo and (self.config.ssh_user.lower() != "root")
         sudo_password = self.config.ssh_sudo_password or self.config.ssh_password
 
+        # Always run under POSIX /bin/sh: root's login shell on OPNsense is csh, which
+        # rejects `2>/dev/null`, `for ... do`, heredocs and other sh syntax.
+        posix_cmd = f"/bin/sh -c {shlex.quote(command)}"
+
         # Prepare execution string
         if use_sudo:
             # On FreeBSD, su requires the target username explicitly: su - root -c '<cmd>'
             # sudo -S reads password from stdin so it never appears in ps or shell logs
-            escaped_inner = command.replace("'", "'\\''")
+            escaped_inner = posix_cmd.replace("'", "'\\''")
             actual_cmd = f"sudo -S -p '' su - root -c '{escaped_inner}'"
         else:
-            actual_cmd = command
+            actual_cmd = posix_cmd
 
         try:
             stdin, stdout, stderr = client.exec_command(actual_cmd, timeout=cmd_timeout)
