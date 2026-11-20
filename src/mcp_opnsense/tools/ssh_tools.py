@@ -116,11 +116,17 @@ def register_ssh_tools(mcp: Any, ssh_client: OPNsenseSSHClient) -> None:
     """Register direct SSH tools on FastMCP."""
 
     @mcp.tool()
-    def opnsense_ssh_command(command: str, include_secrets: bool = False) -> Dict[str, Any]:
+    def opnsense_ssh_command(
+        command: str, include_secrets: bool = False, timeout: Optional[float] = None
+    ) -> Dict[str, Any]:
         """Execute a shell command directly on the OPNsense FreeBSD system via SSH.
 
         Commands run under POSIX /bin/sh (not root's csh), so pipes, `2>/dev/null`,
-        `for` loops and `$(...)` work as on Linux. Wrapping in `sh -c` is unnecessary.
+        `for` loops, `$(...)`, multi-line scripts and heredocs work as on Linux.
+        Wrapping in `sh -c` is unnecessary.
+
+        Long-running captures (e.g. `tcpdump -c N`) need `timeout` above their
+        duration; the default is OPNSENSE_SSH_TIMEOUT (20 s).
 
         In OPNSENSE_READONLY=true mode only read-only diagnostics are allowed: every
         pipeline segment must start with an allowlisted command (pfctl -s..., sockstat,
@@ -135,6 +141,7 @@ def register_ssh_tools(mcp: Any, ssh_client: OPNsenseSSHClient) -> None:
         Args:
             command: Shell command string to execute.
             include_secrets: Return output without redaction (default False).
+            timeout: Seconds to wait for the command (default OPNSENSE_SSH_TIMEOUT).
         """
         if not is_readonly_safe(command):
             try:
@@ -143,7 +150,7 @@ def register_ssh_tools(mcp: Any, ssh_client: OPNsenseSSHClient) -> None:
                 raise ToolError(str(e))
 
         try:
-            res = ssh_client.execute_command(command)
+            res = ssh_client.execute_command(command, timeout=timeout)
         except OPNsenseSSHError as e:
             raise ToolError(f"SSH command failed: {e}")
         if not include_secrets:

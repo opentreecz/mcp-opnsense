@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import shlex
+import socket
 from typing import Any, Dict, Optional
 
 import paramiko
@@ -102,7 +104,13 @@ class OPNsenseSSHClient:
 
         # Always run under POSIX /bin/sh: root's login shell on OPNsense is csh, which
         # rejects `2>/dev/null`, `for ... do`, heredocs and other sh syntax.
-        posix_cmd = f"/bin/sh -c {shlex.quote(command)}"
+        # csh (used by `su - root -c`) cannot carry newlines or `!` inside quotes, so
+        # multi-line scripts/heredocs travel base64-encoded and are decoded by sh.
+        if "\n" in command or "!" in command:
+            encoded = base64.b64encode(command.encode("utf-8")).decode("ascii")
+            posix_cmd = f"/bin/sh -c 'echo {encoded} | b64decode -r | /bin/sh'"
+        else:
+            posix_cmd = f"/bin/sh -c {shlex.quote(command)}"
 
         # Prepare execution string
         if use_sudo:
@@ -133,8 +141,13 @@ class OPNsenseSSHClient:
                 "exit_code": exit_code,
                 "success": exit_code == 0,
             }
+        except socket.timeout as e:
+            raise OPNsenseSSHError(
+                f"SSH command timed out after {cmd_timeout:g}s running '{command}' "
+                "(pass a larger timeout for long-running commands)"
+            ) from e
         except Exception as e:
-            raise OPNsenseSSHError(f"SSH execution error running '{command}': {e}") from e
+            raise OPNsenseSSHError(f"SSH execution error running '{command}': {type(e).__name__}: {e}") from e
 
     def run_configctl(self, subsystem: str, action: str, args: Optional[str] = None) -> Dict[str, Any]:
         """Execute an OPNsense configctl command.

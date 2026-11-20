@@ -122,6 +122,31 @@ def test_commands_run_under_posix_sh(user):
         assert sent == "/bin/sh -c 'pfctl -sr 2>/dev/null | grep '\"'\"'a b'\"'\"''"
 
 
+@pytest.mark.parametrize("user", ["root", "lukas"])
+def test_multiline_commands_sent_base64(user):
+    import base64
+
+    client, ssh = _client(user)
+    script = "cat > /tmp/x <<'EOF'\necho 'hi'!\nEOF\nsh /tmp/x"
+    client.execute_command(script)
+    sent = ssh.exec_command.call_args[0][0]
+    assert "\n" not in sent and "!" not in sent
+    encoded = base64.b64encode(script.encode()).decode()
+    assert f"echo {encoded} | b64decode -r | /bin/sh" in sent
+
+
+def test_timeout_error_is_descriptive():
+    import socket
+
+    from mcp_opnsense.ssh_client import OPNsenseSSHError
+
+    client, ssh = _client("root")
+    ssh.exec_command.side_effect = socket.timeout()
+    with pytest.raises(OPNsenseSSHError, match="timed out after 7s"):
+        client.execute_command("tcpdump -c 10", timeout=7)
+    assert ssh.exec_command.call_args.kwargs["timeout"] == 7
+
+
 class Registry:
     def tool(self):
         def register(fn):
